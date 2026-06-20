@@ -1,5 +1,7 @@
 # Autodesk Fusion 360 on Bazzite (immutable Fedora)
 
+<img width="640" height="400" alt="image" src="https://github.com/user-attachments/assets/a310f2be-1889-409f-ad4a-d777d4553095" />
+
 A single Bash wrapper that installs **Autodesk Fusion 360** on
 [Bazzite](https://bazzite.gg/) (and other immutable/atomic Fedora variants) via a
 [Distrobox](https://distrobox.it/) container. It's tuned for an **AMD Radeon RX 9070 XT
