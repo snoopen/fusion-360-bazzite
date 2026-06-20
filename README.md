@@ -198,3 +198,11 @@ distrobox enter fusion-arch -- bash -c '
   the bundled patch), the single insight that made this work.
 - **[Reddit — Guide to running Autodesk Fusion 360 on Linux](https://www.reddit.com/r/Fusion360/comments/1s70czn/guide_guide_to_running_autodesk_fusion_360_on/)**
   — useful leads on Wine/Proton + AMD setup.
+
+---
+
+## License
+
+Released into the public domain under [The Unlicense](LICENSE) — use it however you
+like. This covers only the wrapper script and docs in this repo; Autodesk Fusion 360 and
+cryinkfly's upstream installer carry their own separate licenses.
