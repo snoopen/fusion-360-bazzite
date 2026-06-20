@@ -1,0 +1,7 @@
+# Large Fusion/Qt binaries — restored automatically from the build's streamer
+# cache by install-fusion.sh, and over GitHub's 100 MB file limit. Never commit.
+*.dll
+*.7z
+
+# Local Claude Code state — not part of the published repo
+.claude/
