@@ -154,14 +154,44 @@ bug in Fusion's own GL texture-upload path, not a driver issue: it persists even
 Zink (GL-over-RADV), so no env var / flag / backend swap fixes it. DXVK
 (DirectX → DXVK → Vulkan/RADV) renders these correctly.
 
-> Note: `install-fusion.sh` still defaults the in-app canvas to OpenGL (it predates this
-> finding). After a fresh install, switch to DirectX in Preferences. Don't hand-edit
-> `NMachineSpecificOptions.xml` — it's UTF-16 and easy to corrupt.
+> Note: `install-fusion.sh` no longer forces a canvas driver — it leaves the setting
+> unset so Fusion auto-selects DXVK (DirectX) for AMD, which is what you want. (It used to
+> force OpenGL to dodge an old DX11 hang that's since resolved.) If you ever need to
+> override, switch in-app via Preferences — don't hand-edit `NMachineSpecificOptions.xml`,
+> it's UTF-16 and easy to corrupt.
 
 ### Black/white frame flicker or a disappearing NavBar
 
 Hide the NavBar in-app with **`Alt+Ctrl+N`**. The NavBar composites to a black frame;
 most machines flicker through to the rendered frame, but some latch on it.
+
+### Stale menus / panels / dialogs don't repaint until forced
+
+**Symptom:** some dialogs, dropdown menus, and side panels show stale or blank
+content after a state change — they don't repaint until something forces a relayout.
+
+**Mitigation:** toggle a side panel with **`Ctrl+Alt+P`**; its relayout invalidates
+the region and forces the repaint. This is **separate** from the DXVK NavBar
+black-frame flicker above (`Alt+Ctrl+N`) — menus/panels are GDI/Qt surfaces, not the
+DXVK canvas.
+
+**Cause:** Fusion-side, *above* the windowing layer — in Fusion's own Qt/Chromium
+compositing under Wine. Same "it's Fusion-side, no driver/flag fixes it" class as the
+OpenGL texture bug above. Ruled out:
+
+- **Not the Wine graphics driver.** It happens on `Graphics=x11` (XWayland) with the
+  `X11 Driver` Managed/Decorated settings at their defaults. (When querying the value,
+  **export** `WINEPREFIX` first — `WINEPREFIX=… wine reg query …` without `export`
+  silently reads the default `~/.wine` prefix and reports it unset.)
+- **Not the host compositor.** Confining Fusion to a Wine virtual desktop
+  (`HKCU\Software\Wine\Explorer` `Desktop` + a `Desktops\<name>` size) made the redraw
+  *worse*, not better — which rules the host compositor out. Don't re-walk the
+  virtual-desktop path; revert it with
+  `wine reg delete "HKCU\Software\Wine\Explorer" /v Desktop /f`.
+
+**No clean global fix found.** The one remaining untested structural lever is an
+Xorg/X11 login session instead of Wayland — though the virtual-desktop result makes a
+host-side fix less likely.
 
 ### Software rendering / no Vulkan device
 
@@ -187,6 +217,72 @@ distrobox enter fusion-arch -- bash -c '
   wineserver -k 2>/dev/null
   wine reg add "HKCU\\Software\\Wine\\Drivers" /v Graphics /t REG_SZ /d x11 /f'   # or: wayland
 ```
+
+### Install aborts immediately — `mokutil command not found`
+
+**Symptom:** the upstream installer dies right after `Selected extensions:` with
+`mokutil command not found. Please install it to check Secure Boot status.`, and the
+wrapper reports `Upstream installer exited non-zero`.
+
+**Cause:** upstream added a Secure Boot check that hard-`exit 1`s if `mokutil` is missing,
+and that check runs **before** upstream's own dependency step would install it. Upstream's
+Ubuntu package list also just omits `mokutil` (the Arch list includes it) — so on Ubuntu
+it can never self-heal. A minimal container ships no `mokutil`.
+
+**Fix:** `install-fusion.sh` pre-seeds `mokutil` on both backends. In a container
+`mokutil --sb-state` finds no EFI variables, upstream falls through to "Secure Boot is not
+enabled," and the install proceeds. (If you hit this on an older copy of the script, just
+add `mokutil` to the package list.)
+
+### Sign In freezes the window and no browser opens
+
+**Symptom:** clicking **Sign In** hangs the Fusion window and never opens your host
+browser (or opens it but the login never completes).
+
+**Cause:** the `adskidmgr:` URL scheme got hijacked. During install, Wine's
+`winemenubuilder` registers its own `adskidmgr-opener.desktop` as the default handler —
+that opener runs Wine on the **host**, where it can't forward the login redirect into the
+container, so SSO dead-ends. Confirm with:
+
+```bash
+xdg-mime query default x-scheme-handler/adskidmgr   # should be fusion-adskidmgr-handler.desktop
+```
+
+**Fix:** `install-fusion.sh` installs our own `fusion-adskidmgr-handler.desktop` and the
+host launcher now **re-asserts it on every launch**, so a hijack self-heals next start. To
+reclaim it by hand:
+
+```bash
+xdg-mime default fusion-adskidmgr-handler.desktop x-scheme-handler/adskidmgr
+```
+
+If our handler file is missing entirely (`~/.local/share/applications/fusion-adskidmgr-handler.desktop`),
+the install stopped before its host-side steps — see the next entry; re-running the
+installer recreates it.
+
+### Fusion launches mid-install + `node … EBADF` spam in the log
+
+**Symptom:** during install you see repeated `Error: open EBADF … node:net:442` and Fusion
+pops up before the script finishes.
+
+**Cause:** upstream's installer ends with a hardcoded `run_wine_autodesk_fusion`, so it
+auto-launches Fusion the moment install completes (there's no flag to disable it). Under
+the wrapper's `</dev/null`, Fusion's bundled Node has no stderr to open → `EBADF`. Worse,
+the launcher runs Fusion as `wine Fusion360.exe & wait`, so that final step **blocks until
+you close Fusion** — and it happens before our DLL verify and `adskidmgr`-handler reclaim
+(killing it afterwards is impossible, since the installer call never returns while Fusion
+is open). **It's otherwise harmless**, but the wrapper now patches the downloaded installer
+*before* running it — commenting out the `run_wine_autodesk_fusion` call (and the
+contributors browser tab) — so control returns cleanly, the DLL restore isn't racing a
+running process, and your first real launch goes through our host launcher (handler set,
+DLL verified). If a future upstream rename ever defeats the patch, the wrapper warns and
+you just close the Fusion window to let the install finish.
+
+> Related robustness fix: the in-container setup is wrapped so a non-zero exit no longer
+> aborts the host script under `set -e`. Previously a tripped `set -e` in the container
+> could skip the host-side steps, leaving Fusion installed but with **no launcher and no
+> login handler** (a frozen Sign In with nothing to fix it). The wrapper now always reaches
+> the launcher/handler/DLL-safety-net steps.
 
 ---
 

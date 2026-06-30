@@ -45,5 +45,7 @@ prefix + launcher + handler).
 
 - Large binaries (`*.dll`, `*.7z`) are git-ignored — they exceed GitHub's 100 MB limit
   and the script restores the DLL automatically, so they should never be committed.
-- The script defaults the in-app **canvas** to OpenGL, but DirectX (DXVK) is the correct
-  choice (textured faces don't render under GL). Switch in-app after install; see README.
+- The script leaves the in-app **canvas** driver unset so Fusion auto-selects DXVK
+  (DirectX) for AMD — the correct choice (textured faces don't render under GL). It used
+  to force OpenGL (`VirtualDeviceGLCore`) to dodge a since-resolved DX11 hang; don't
+  re-add that. Override in-app via Preferences if ever needed; see README.
